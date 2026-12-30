@@ -28,7 +28,7 @@ function setup(world: FakeWorld = {}, dryRun = false) {
     dryRun,
     clone: CLONE,
     home: HOME,
-    repos: [{ repo: FAKE_REPO }],
+    repos: [{ repo: FAKE_REPO, rulesets: true }],
   };
   return { ...fake, ctx };
 }

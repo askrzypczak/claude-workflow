@@ -9,6 +9,7 @@ import type { RepoConfig } from "../poller/config.ts";
 export interface ServedRepo {
   /** owner/name */
   repo: string;
+  rulesets: boolean;
 }
 
 const REMOTES = [
@@ -39,7 +40,7 @@ export function parseRemote(url: string): string | undefined {
  */
 export function servedRepos(
   io: SetupIo,
-  opts: { clone: string; configPath: string; addRepo?: string; dryRun?: boolean },
+  opts: { clone: string; configPath: string; addRepo?: string; dryRun?: boolean; noRulesets?: boolean },
 ): ServedRepo[] {
   const origin = io.run("git", ["-C", opts.clone, "remote", "get-url", "origin"]);
   if (origin.status !== 0) {
@@ -55,14 +56,14 @@ export function servedRepos(
   }
   if (text === undefined) {
     io.report("note", `no dispatch config at ${opts.configPath}: serving only ${own}`);
-    return [{ repo: own }];
+    return [{ repo: own, rulesets: true }];
   }
   return servedFrom(parseConfig(text, { path: opts.configPath, home: CONTAINER_HOME, dirExists: () => true }), own, opts.configPath);
 }
 
 /** This clone's repo, then each config entry's repo once, each in its container clone. */
 function servedFrom(config: readonly RepoConfig[], own: string, configPath: string): ServedRepo[] {
-  const repos: ServedRepo[] = [{ repo: own }];
+  const repos: ServedRepo[] = [{ repo: own, rulesets: true }];
   for (const entry of config) {
     const served = repos.find((r) => r.repo.toLowerCase() === entry.repo.toLowerCase());
     // A repo listed twice (in any case) is cloned once, under the name it was first served as.
@@ -72,7 +73,7 @@ function servedFrom(config: readonly RepoConfig[], own: string, configPath: stri
         `config ${configPath}: dir '${entry.dir}' (repo ${entry.repo}) is not the container clone: the poller runs in ${CONTAINER}, so set it to "${clone}"`,
       );
     }
-    if (served === undefined) repos.push({ repo: entry.repo });
+    if (served === undefined) repos.push({ repo: entry.repo, rulesets: true });
   }
   return repos;
 }

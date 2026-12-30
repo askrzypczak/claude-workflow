@@ -63,6 +63,14 @@ describe("parseConfig", () => {
     for (const repo of repos) expect(repo).not.toHaveProperty("bgFlags");
   });
 
+  it("a config entry whose rulesets is not a boolean is refused", () => {
+    for (const rulesets of ["false", "no", 0, 1, null, {}]) {
+      expect(() => parse([{ ...ok, rulesets }]), JSON.stringify(rulesets)).toThrow(/rulesets/);
+    }
+    expect(parse([{ ...ok, rulesets: false }])).toEqual([{ ...ok, rulesets: false }]);
+    expect(parse([{ ...ok, rulesets: true }])).toEqual([{ ...ok, rulesets: true }]);
+  });
+
   it("names the entry index and lists every problem", () => {
     expect(() => parse([ok, { ...ok, sessionPrefix: "b", owner: 1, maxSessions: 0 }])).toThrow(
       "[1].owner: expected a non-empty string; [1].maxSessions: expected a positive integer",

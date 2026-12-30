@@ -552,6 +552,14 @@ function skipRulesetStep(p: Pass, active: Account): void {
   }
 }
 
+/**
+ * The note a run prints once for a repo served without rulesets: what stays open there, and
+ * where docs/agent-credentials.md explains it.
+ */
+export function noRulesetsRisk(repo: string): string {
+  throw new Error("not implemented");
+}
+
 /** The token form, pre-filled with everything GitHub's URL parameters allow. */
 export function tokenFormUrl(login: string | undefined, name: string): string {
   const params: Record<string, string> = {

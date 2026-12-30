@@ -43,7 +43,7 @@ function run(docker: FakeDocker) {
     dryRun: false,
     clone: CLONE,
     home: FAKE_HOME,
-    repos: [{ repo: FAKE_REPO }],
+    repos: [{ repo: FAKE_REPO, rulesets: true }],
   };
   return { ...fake, result: check.run(ctx) };
 }

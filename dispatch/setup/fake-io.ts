@@ -222,11 +222,21 @@ export interface FakeWorld {
   hostGit?: Record<string, string>;
   /** The docker world. Default none: the docker daemon is unreachable. */
   docker?: FakeDocker;
+  /**
+   * Every repo is private on GitHub Free: each `repos/<repo>/rulesets…` and
+   * `repos/<repo>/rules/branches/<branch>` call exits 1 with GitHub's plan-limit answer
+   * (PLAN_LIMIT_STDERR). Default false.
+   */
+  planLimited?: boolean;
   /** Calls for which this returns true exit 1 with "HTTP 500" on stderr. */
   fail?: (call: FakeCall) => boolean;
   /** First say on every call; undefined falls through to the scripted world. */
   respond?: (call: FakeCall) => RunResult | undefined;
 }
+
+/** What gh prints for a ruleset call on a private repo whose owner is on GitHub Free. */
+const PLAN_LIMIT_STDERR =
+  "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)";
 
 /** The image id `docker build` gives unless the world says otherwise. */
 const FAKE_IMAGE_ID = `sha256:${"1".repeat(64)}`;
@@ -1401,6 +1411,9 @@ export function fakeIo(world: FakeWorld = {}) {
     if (parts[0] !== "repos" || parts.length < 3) return failed(`unscripted: gh api ${endpoint}`, 127);
     const repo = `${parts[1]}/${parts[2]}`;
     const rest = parts.slice(3);
+    if (world.planLimited && (rest[0] === "rulesets" || (rest[0] === "rules" && rest[1] === "branches"))) {
+      return failed(PLAN_LIMIT_STDERR);
+    }
     if (rest.length === 0) {
       if (method === "GET") {
         const fg = fineGrained(call);

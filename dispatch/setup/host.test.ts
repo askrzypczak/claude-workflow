@@ -21,7 +21,7 @@ function run(world: FakeWorld = {}, dryRun = false) {
     dryRun,
     clone: "/clone",
     home: FAKE_HOME,
-    repos: [{ repo: FAKE_REPO }],
+    repos: [{ repo: FAKE_REPO, rulesets: true }],
   };
   return { ...fake, result: host.run(ctx) };
 }

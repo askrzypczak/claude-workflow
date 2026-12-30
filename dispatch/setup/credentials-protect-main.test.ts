@@ -24,7 +24,7 @@ function run(world: FakeWorld, dryRun = false, repos: readonly string[] = [FAKE_
     dryRun,
     clone: "/clone",
     home: "/home/example",
-    repos: repos.map((repo) => ({ repo })),
+    repos: repos.map((repo) => ({ repo, rulesets: true })),
   });
   return { ...fake, result };
 }

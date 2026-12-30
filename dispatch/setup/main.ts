@@ -67,6 +67,7 @@ function parse(
         "dry-run": { type: "boolean", default: false },
         rebuild: { type: "boolean", default: false },
         "add-repo": { type: "string" },
+        "no-rulesets": { type: "boolean", default: false },
       },
       allowPositionals: true,
       strict: true,

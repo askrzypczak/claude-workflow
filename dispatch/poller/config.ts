@@ -28,6 +28,7 @@ const RepoEntry = z.object(
       .int({ error: "expected a positive integer" })
       .min(1, "expected a positive integer")
       .optional(),
+    rulesets: z.custom<boolean>(() => true).optional(),
   },
   { error: "expected an object" },
 );

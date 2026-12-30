@@ -13,7 +13,7 @@ function run(world: FakeWorld, repos: readonly string[] = [FAKE_REPO]) {
     dryRun: false,
     clone: "/clone",
     home: "/home/example",
-    repos: repos.map((repo) => ({ repo })),
+    repos: repos.map((repo) => ({ repo, rulesets: true })),
   });
   return { ...fake, result };
 }

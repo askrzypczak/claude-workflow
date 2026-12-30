@@ -20,7 +20,7 @@ function run(world: FakeWorld) {
     dryRun: false,
     clone: CLONE,
     home: HOME,
-    repos: [{ repo: FAKE_REPO }],
+    repos: [{ repo: FAKE_REPO, rulesets: true }],
   });
   return { ...fake, result };
 }
