@@ -41,7 +41,7 @@ const deployKeyItem = (repo: string) =>
 /** The to-do lines `phase` reports in a dry run on a fresh fake of `world`. */
 function phaseTodos(phase: Phase, world: FakeWorld, repos: readonly string[]): string[] {
   const { io, reports } = fakeIo(world);
-  phase.run({ io, dryRun: true, clone: "/clone", home: FAKE_HOME, repos: repos.map((repo) => ({ repo })), fullRun: true });
+  phase.run({ io, dryRun: true, clone: "/clone", home: FAKE_HOME, repos: repos.map((repo) => ({ repo, rulesets: true })), fullRun: true });
   return reports.filter((r) => r.status === "todo").map((r) => r.text);
 }
 

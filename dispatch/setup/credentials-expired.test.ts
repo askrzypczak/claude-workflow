@@ -140,6 +140,24 @@ describe("credentials phase with the stored token expired", () => {
     expect(calls.filter((c) => c.cmd === "gh" && !isGh(c, "auth", "status"))).toEqual([]);
   });
 
+  it("with the stored token expired on a plan-limited repo, the after-swap read-back is the plan-limit to-do, not a throw", () => {
+    const { io, reports } = fakeIo({ ...expiredWorld(), planLimited: true });
+
+    expect(runSetup(["credentials"], base(io))).toBe(1);
+
+    expect(console.error).not.toHaveBeenCalled();
+    expect(
+      reports.some(
+        (r) =>
+          r.status === "todo" &&
+          r.text.startsWith("after-swap: ") &&
+          r.text.includes(FAKE_REPO) &&
+          r.text.includes("GitHub Pro") &&
+          r.text.includes("--no-rulesets"),
+      ),
+    ).toBe(true);
+  });
+
   it("an expired login whose gh error is not a string still reaches the skip note", () => {
     const objectError = (call: FakeCall): RunResult | undefined => {
       if (!isGh(call, "auth", "status")) return undefined;

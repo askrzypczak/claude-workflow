@@ -28,6 +28,8 @@ const RepoEntry = z.object(
       .int({ error: "expected a positive integer" })
       .min(1, "expected a positive integer")
       .optional(),
+    /** false: setup serves the repo without rulesets (GitHub Free, private); docs/agent-credentials.md, The limit. */
+    rulesets: z.boolean({ error: "expected true or false" }).optional(),
   },
   { error: "expected an object" },
 );

@@ -39,8 +39,8 @@ function setup(w: FakeWorld, opts: { dryRun?: boolean } = {}) {
     clone: CLONE,
     home: FAKE_HOME,
     repos: [
-      { repo: FAKE_REPO },
-      { repo: OTHER_REPO },
+      { repo: FAKE_REPO, rulesets: true },
+      { repo: OTHER_REPO, rulesets: true },
     ],
   };
   return { ...fake, ctx, run: (more: Partial<SetupContext> = {}) => container.run({ ...ctx, ...more }) };

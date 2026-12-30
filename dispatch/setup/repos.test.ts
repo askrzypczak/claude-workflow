@@ -15,7 +15,7 @@ describe("servedRepos", () => {
     ]) {
       const { io } = fakeIo({ origin });
 
-      expect(servedRepos(io, opts), origin).toEqual([{ repo: FAKE_REPO }]);
+      expect(servedRepos(io, opts), origin).toEqual([{ repo: FAKE_REPO, rulesets: true }]);
     }
   });
 
@@ -28,7 +28,7 @@ describe("servedRepos", () => {
   it("serves only this repo when the config file is missing, and says so", () => {
     const { io, reports } = fakeIo();
 
-    expect(servedRepos(io, opts)).toEqual([{ repo: FAKE_REPO }]);
+    expect(servedRepos(io, opts)).toEqual([{ repo: FAKE_REPO, rulesets: true }]);
     expect(reports.filter((r) => r.status === "note")).toHaveLength(1);
   });
 
@@ -40,8 +40,8 @@ describe("servedRepos", () => {
     const { io } = fakeIo({ files: { [opts.configPath]: config } });
 
     expect(servedRepos(io, opts)).toEqual([
-      { repo: FAKE_REPO },
-      { repo: "example-owner/example-app" },
+      { repo: FAKE_REPO, rulesets: true },
+      { repo: "example-owner/example-app", rulesets: true },
     ]);
   });
 
@@ -53,9 +53,9 @@ describe("servedRepos", () => {
     const { io, fileOps } = fakeIo({ files: { [opts.configPath]: config } });
 
     expect(servedRepos(io, opts)).toEqual([
-      { repo: FAKE_REPO },
-      { repo: "example-owner/example-app" },
-      { repo: "example-owner/example-site" },
+      { repo: FAKE_REPO, rulesets: true },
+      { repo: "example-owner/example-app", rulesets: true },
+      { repo: "example-owner/example-site", rulesets: true },
     ]);
     // The config's dirs are container paths: nothing on the host is read for them.
     expect(fileOps.filter((op) => op.path.startsWith("/home/node"))).toEqual([]);
@@ -69,6 +69,27 @@ describe("servedRepos", () => {
     const { io } = fakeIo({ files: { [opts.configPath]: config } });
 
     expect(() => servedRepos(io, opts)).toThrow(/\/home\/node\/example-app/);
+  });
+
+  it("a config entry with rulesets false is served with rulesets false", () => {
+    const config = JSON.stringify([
+      { repo: "example-owner/example-app", dir: "/home/node/example-app", sessionPrefix: "app", owner: "example-owner", rulesets: false },
+      { repo: "example-owner/example-site", dir: "/home/node/example-site", sessionPrefix: "site", owner: "example-owner", rulesets: true },
+    ]);
+    const { io } = fakeIo({ files: { [opts.configPath]: config } });
+
+    expect(servedRepos(io, opts)).toEqual([
+      { repo: FAKE_REPO, rulesets: true },
+      { repo: "example-owner/example-app", rulesets: false },
+      { repo: "example-owner/example-site", rulesets: true },
+    ]);
+
+    // This clone's own repo takes the value of its config entry.
+    const own = JSON.stringify([
+      { repo: FAKE_REPO, dir: "/home/node/example-tools", sessionPrefix: "tools", owner: "example-owner", rulesets: false },
+    ]);
+    const listed = fakeIo({ files: { [opts.configPath]: own } });
+    expect(servedRepos(listed.io, opts)).toEqual([{ repo: FAKE_REPO, rulesets: false }]);
   });
 
   describe("with addRepo", () => {
@@ -90,7 +111,7 @@ describe("servedRepos", () => {
     it("with addRepo and no config file, servedRepos makes the config's directory and writes one entry (dir /home/node/<name>, the name as sessionPrefix, the gh login as owner) that servedRepos then accepts without addRepo", () => {
       const { io, calls, reports, fileOps, files } = fakeIo();
 
-      expect(servedRepos(io, { ...opts, addRepo: NEW })).toEqual([{ repo: FAKE_REPO }, { repo: NEW }]);
+      expect(servedRepos(io, { ...opts, addRepo: NEW })).toEqual([{ repo: FAKE_REPO, rulesets: true }, { repo: NEW, rulesets: true }]);
       expect(writeCalls(calls)).toEqual([expect.objectContaining({ cmd: "mkdir", args: ["-p", "/config"] })]);
       const configs = written(fileOps);
       expect(configs).toEqual([[newEntry]]);
@@ -99,7 +120,7 @@ describe("servedRepos", () => {
       expect(reports.filter((r) => r.status === "note")).toEqual([]);
 
       const again = fakeIo({ files: { [opts.configPath]: files[opts.configPath]! } });
-      expect(servedRepos(again.io, opts)).toEqual([{ repo: FAKE_REPO }, { repo: NEW }]);
+      expect(servedRepos(again.io, opts)).toEqual([{ repo: FAKE_REPO, rulesets: true }, { repo: NEW, rulesets: true }]);
     });
 
     it("addRepo appends its entry to an existing config and keeps the other entries with every field as written", () => {
@@ -114,9 +135,9 @@ describe("servedRepos", () => {
       const { io, calls, fileOps } = fakeIo({ files: { [opts.configPath]: JSON.stringify([other]) } });
 
       expect(servedRepos(io, { ...opts, addRepo: NEW })).toEqual([
-        { repo: FAKE_REPO },
-        { repo: "example-owner/example-site" },
-        { repo: NEW },
+        { repo: FAKE_REPO, rulesets: true },
+        { repo: "example-owner/example-site", rulesets: true },
+        { repo: NEW, rulesets: true },
       ]);
       expect(written(fileOps)).toEqual([[other, newEntry]]);
       expect(writeCalls(calls)).toEqual([]);
@@ -164,10 +185,27 @@ describe("servedRepos", () => {
       expect(writeCalls(calls)).toEqual([]);
     });
 
+    it("--add-repo with --no-rulesets for a repo already listed changes nothing and says the field is a hand edit", () => {
+      const config = JSON.stringify([
+        { repo: NEW, dir: "/home/node/example-app", sessionPrefix: "example-app", owner: FAKE_LOGIN },
+      ]);
+      const { io, calls, reports, fileOps } = fakeIo({ files: { [opts.configPath]: config } });
+
+      expect(servedRepos(io, { ...opts, addRepo: NEW, noRulesets: true })).toEqual([
+        { repo: FAKE_REPO, rulesets: true },
+        { repo: NEW, rulesets: true },
+      ]);
+      expect(fileWrites(fileOps)).toEqual([]);
+      expect(writeCalls(calls)).toEqual([]);
+      expect(
+        reports.some((r) => r.status === "note" && r.text.includes(NEW) && r.text.includes("rulesets") && /by hand|hand edit/i.test(r.text)),
+      ).toBe(true);
+    });
+
     it("addRepo with dryRun writes nothing, makes no directory and reports the entry it would write", () => {
       const { io, calls, reports, fileOps } = fakeIo();
 
-      expect(servedRepos(io, { ...opts, addRepo: NEW, dryRun: true })).toEqual([{ repo: FAKE_REPO }, { repo: NEW }]);
+      expect(servedRepos(io, { ...opts, addRepo: NEW, dryRun: true })).toEqual([{ repo: FAKE_REPO, rulesets: true }, { repo: NEW, rulesets: true }]);
       expect(fileWrites(fileOps)).toEqual([]);
       expect(writeCalls(calls)).toEqual([]);
       const would = reports.filter((r) => r.status === "would");
