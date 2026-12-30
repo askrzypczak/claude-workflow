@@ -9,6 +9,7 @@ import type { RepoConfig } from "../poller/config.ts";
 export interface ServedRepo {
   /** owner/name */
   repo: string;
+  /** false: served without rulesets, as its config entry says (docs/agent-credentials.md, The limit). */
   rulesets: boolean;
 }
 
@@ -31,7 +32,7 @@ export function parseRemote(url: string): string | undefined {
  * This clone's repo (from its `origin` remote), then the repos in the dispatch config,
  * once each. A missing config file adds none, with a note; an invalid one throws.
  * With `addRepo`, the config first gets an entry for that repo, unless it already lists it
- * (then nothing changes). The entry's owner is the active github.com gh login, and a missing
+ * (then nothing changes); with `noRulesets` too, the new entry carries `"rulesets": false`. The entry's owner is the active github.com gh login, and a missing
  * file is created. With `dryRun`, nothing is written: the entry is reported instead, and the
  * repos served are those the config would have as written, so the run goes on as if it were.
  * The poller runs in the agent container, so each config `dir` is a container path (`~` is
@@ -52,7 +53,12 @@ export function servedRepos(
 
   const text = io.readFile(opts.configPath);
   if (opts.addRepo !== undefined) {
-    return withAddRepo(io, { configPath: opts.configPath, addRepo: opts.addRepo, dryRun: opts.dryRun === true }, own, text);
+    return withAddRepo(
+      io,
+      { configPath: opts.configPath, addRepo: opts.addRepo, dryRun: opts.dryRun === true, noRulesets: opts.noRulesets === true },
+      own,
+      text,
+    );
   }
   if (text === undefined) {
     io.report("note", `no dispatch config at ${opts.configPath}: serving only ${own}`);
@@ -61,9 +67,13 @@ export function servedRepos(
   return servedFrom(parseConfig(text, { path: opts.configPath, home: CONTAINER_HOME, dirExists: () => true }), own, opts.configPath);
 }
 
-/** This clone's repo, then each config entry's repo once, each in its container clone. */
+/**
+ * This clone's repo, then each config entry's repo once, each in its container clone. A repo
+ * listed twice takes `rulesets` from its first entry; this clone's repo from its entry, if any.
+ */
 function servedFrom(config: readonly RepoConfig[], own: string, configPath: string): ServedRepo[] {
-  const repos: ServedRepo[] = [{ repo: own, rulesets: true }];
+  const ownEntry = config.find((e) => e.repo.toLowerCase() === own.toLowerCase());
+  const repos: ServedRepo[] = [{ repo: own, rulesets: ownEntry?.rulesets !== false }];
   for (const entry of config) {
     const served = repos.find((r) => r.repo.toLowerCase() === entry.repo.toLowerCase());
     // A repo listed twice (in any case) is cloned once, under the name it was first served as.
@@ -73,7 +83,7 @@ function servedFrom(config: readonly RepoConfig[], own: string, configPath: stri
         `config ${configPath}: dir '${entry.dir}' (repo ${entry.repo}) is not the container clone: the poller runs in ${CONTAINER}, so set it to "${clone}"`,
       );
     }
-    if (served === undefined) repos.push({ repo: entry.repo, rulesets: true });
+    if (served === undefined) repos.push({ repo: entry.repo, rulesets: entry.rulesets !== false });
   }
   return repos;
 }
@@ -84,7 +94,7 @@ function servedFrom(config: readonly RepoConfig[], own: string, configPath: stri
  */
 function withAddRepo(
   io: SetupIo,
-  opts: { configPath: string; addRepo: string; dryRun: boolean },
+  opts: { configPath: string; addRepo: string; dryRun: boolean; noRulesets: boolean },
   own: string,
   text: string | undefined,
 ): ServedRepo[] {
@@ -94,6 +104,12 @@ function withAddRepo(
   const current = parseConfig(text ?? "[]", { path: configPath, home: CONTAINER_HOME, dirExists: () => true });
   if (current.some((e) => e.repo.toLowerCase() === addRepo.toLowerCase())) {
     io.report("already", `${addRepo} is in ${configPath} already; nothing changed`);
+    if (opts.noRulesets) {
+      io.report(
+        "note",
+        `${addRepo}: --no-rulesets only sets "rulesets": false on a new entry; for a repo already listed it is a hand edit: add "rulesets": false to its entry in ${configPath}, then rerun`,
+      );
+    }
     return servedFrom(current, own, configPath);
   }
 
@@ -105,7 +121,13 @@ function withAddRepo(
     );
   }
 
-  const entry = { repo: addRepo, dir: cloneDir(addRepo), sessionPrefix, owner: activeLogin(io, addRepo) };
+  const entry = {
+    repo: addRepo,
+    dir: cloneDir(addRepo),
+    sessionPrefix,
+    owner: activeLogin(io, addRepo),
+    ...(opts.noRulesets ? { rulesets: false } : {}),
+  };
   // The existing entries are kept as the file has them: only the array is re-indented.
   const raw = missing ? [] : (JSON.parse(text) as unknown[]);
   const next = `${JSON.stringify([...raw, entry], null, 2)}\n`;

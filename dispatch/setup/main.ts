@@ -1,5 +1,5 @@
 // Entry point, run by dispatch/setup-agents.sh: node dispatch/setup/main.ts [phase] [--dry-run]
-// [--rebuild] [--add-repo owner/name]
+// [--rebuild] [--add-repo owner/name [--no-rulesets]]
 // A live run first reads what it can without a change and, when anything is missing, lists it
 // all by repo and stops before any change; otherwise it runs the phases in order and stops at
 // the first one that needs the maintainer. --dry-run ends with that list.
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { check } from "./check.ts";
 import { container } from "./container.ts";
-import { credentials, dispatchPaused } from "./credentials.ts";
+import { credentials, dispatchPaused, noRulesetsRisk } from "./credentials.ts";
 import { host } from "./host.ts";
 import { createIo } from "./io.ts";
 import type { SetupIo } from "./io.ts";
@@ -42,7 +42,7 @@ export interface Phase {
 const PHASES: readonly Phase[] = [credentials, host, container, check];
 
 const USAGE = `Usage: dispatch/setup-agents.sh [${PHASES.map((p) => p.name).join("|")}] [--dry-run] [--rebuild]
-       [--add-repo owner/name]
+       [--add-repo owner/name [--no-rulesets]]
   First reads what it can without a change and, when anything is missing, lists it all by
   repo and stops before any change. With no phase, then runs every phase in order and stops at
   the first that needs the maintainer; when every phase passes, the last one (check) resumes
@@ -51,14 +51,20 @@ const USAGE = `Usage: dispatch/setup-agents.sh [${PHASES.map((p) => p.name).join
   --rebuild   container: rebuild the image with --pull --no-cache and replace the container,
               keeping its home volume; it refuses while a session is live.
   --add-repo  add owner/name to the dispatch config (created when missing), then run as usual;
-              a repo listed already is left as it is.`;
+              a repo listed already is left as it is.
+  --no-rulesets  with --add-repo only: the new entry gets "rulesets": false, for a private repo
+              on GitHub Free, where rulesets need GitHub Pro. Setup then skips every ruleset
+              and leaves main open to the deploy key and to workflows: see
+              docs/agent-credentials.md, The limit.`;
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /** The phases argv selects and its flags, or undefined on a usage error. */
 function parse(
   argv: readonly string[],
-): { phases: readonly Phase[]; full: boolean; dryRun: boolean; rebuild: boolean; addRepo: string | undefined } | undefined {
+):
+  | { phases: readonly Phase[]; full: boolean; dryRun: boolean; rebuild: boolean; addRepo: string | undefined; noRulesets: boolean }
+  | undefined {
   let parsed;
   try {
     parsed = parseArgs({
@@ -80,12 +86,14 @@ function parse(
   const name = positionals[0];
   const phases = name === undefined ? PHASES : PHASES.filter((p) => p.name === name);
   if (phases.length === 0) return undefined;
+  if (values["no-rulesets"] && values["add-repo"] === undefined) return undefined;
   return {
     phases,
     full: name === undefined,
     dryRun: values["dry-run"],
     rebuild: values.rebuild,
     addRepo: values["add-repo"],
+    noRulesets: values["no-rulesets"],
   };
 }
 
@@ -109,8 +117,23 @@ export function runSetup(
     }
   };
   try {
-    const served = (io: SetupIo, dryRun: boolean) =>
-      servedRepos(io, { clone: base.clone, configPath: base.configPath, addRepo: args.addRepo, dryRun });
+    const warned = new Set<string>();
+    /** The served repos, with the remaining-risk note once per run for each repo served without rulesets. */
+    const served = (io: SetupIo, dryRun: boolean) => {
+      const repos = servedRepos(io, {
+        clone: base.clone,
+        configPath: base.configPath,
+        addRepo: args.addRepo,
+        dryRun,
+        noRulesets: args.noRulesets,
+      });
+      for (const { repo, rulesets } of repos) {
+        if (rulesets || warned.has(repo)) continue;
+        warned.add(repo);
+        base.io.report("note", noRulesetsRisk(repo));
+      }
+      return repos;
+    };
     const context = (repos: readonly ServedRepo[]): SetupContext => ({
       io: base.io,
       dryRun: args.dryRun,

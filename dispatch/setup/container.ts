@@ -625,7 +625,14 @@ function repoStep(p: Pass, served: ServedRepo): boolean {
   const key = `${SSH_DIR}/deploy-${name}`;
   const url = `git@github.com-${name}:${repo}.git`;
   // Under exempt, protect-main is all that stops a write deploy key from updating the default branch.
-  if (!protectMainStep(p, repo)) return false;
+  if (!served.rulesets) {
+    p.say(
+      "note",
+      `${repo}: served without rulesets ("rulesets": false), so the protect-main gate is skipped and the deploy key can push to main directly (docs/agent-credentials.md, The limit)`,
+    );
+  } else if (!protectMainStep(p, repo)) {
+    return false;
+  }
   const keyed = keyStep(p, repo, key);
   if (keyed === "stop") return false;
   const reached = reachStep(p, repo, key, url, keyed === "ok");

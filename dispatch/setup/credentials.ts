@@ -166,6 +166,42 @@ function ghJson<T extends z.ZodType>(p: { io: SetupIo }, schema: T, args: string
   return parseRead(schema, args, p.io.run("gh", args));
 }
 
+/** GitHub's answer to a ruleset call on a private repo whose owner is on GitHub Free. */
+const PLAN_LIMIT = /Upgrade to GitHub Pro or make this repository public/;
+
+/** Thrown by a ruleset read that got GitHub's plan-limit answer; caught in this file, never let out. */
+class PlanLimited extends Error {}
+
+function planLimited(result: RunResult): boolean {
+  return result.status !== 0 && PLAN_LIMIT.test(`${result.stderr}\n${result.stdout}`);
+}
+
+/** A ruleset read's JSON, as ghJson; throws PlanLimited on GitHub's plan-limit answer. */
+function rulesetJson<T extends z.ZodType>(p: { io: SetupIo }, schema: T, args: string[]): z.output<T> {
+  const result = p.io.run("gh", args);
+  if (planLimited(result)) throw new PlanLimited(`gh ${args.join(" ")}: ${answer(result)}`);
+  return parseRead(schema, args, result);
+}
+
+/** The to-do for a repo whose ruleset reads get GitHub's plan-limit answer. */
+function planLimitTodo(repo: string, prefix = ""): string {
+  return `${prefix}${repo}: rulesets need GitHub Pro on a private repo (GitHub: "Upgrade to GitHub Pro or make this repository public"): upgrade, make it public, or run without rulesets ("rulesets": false on its dispatch-config entry, or --add-repo ${repo} --no-rulesets) and accept the risk in docs/agent-credentials.md, The limit`;
+}
+
+/**
+ * `read()`, or undefined after the plan-limit to-do when a ruleset read in it got GitHub's
+ * plan-limit answer.
+ */
+function unlessPlanLimited<T>(p: { say: Say }, repo: string, read: () => T, prefix = ""): T | undefined {
+  try {
+    return read();
+  } catch (err) {
+    if (!(err instanceof PlanLimited)) throw err;
+    p.say("todo", planLimitTodo(repo, prefix));
+    return undefined;
+  }
+}
+
 /**
  * The github.com accounts gh has stored. `gh auth status --json` leaves the token out unless
  * asked with --show-token, so this read asks for it, keeps only whether it starts github_pat_
@@ -257,8 +293,8 @@ function stopTodo(s: Session, list: string, claude: string, where = ""): string 
 
 /** The restrict-updates ruleset as GitHub returns it to this login, or undefined when there is none. */
 function readRuleset(p: Pass, repo: string): Ruleset | undefined {
-  const found = ghJson(p, RulesetList, ["api", `repos/${repo}/rulesets`]).find((r) => r.name === RULESET);
-  return found && ghJson(p, Ruleset, ["api", `repos/${repo}/rulesets/${found.id}`]);
+  const found = rulesetJson(p, RulesetList, ["api", `repos/${repo}/rulesets`]).find((r) => r.name === RULESET);
+  return found && rulesetJson(p, Ruleset, ["api", `repos/${repo}/rulesets/${found.id}`]);
 }
 
 function matchesWanted(r: Ruleset): boolean {
@@ -367,11 +403,11 @@ type Say = (status: StepStatus, text: string) => void;
 /** The rulesets whose pull_request rule applies to `branch`; GitHub returns only active rulesets' rules. */
 function pullRequestRulesets(p: { io: SetupIo }, repo: string, branch: string): Ruleset[] {
   const ids = new Set(
-    ghJson(p, BranchRules, ["api", `repos/${repo}/rules/branches/${branch}`])
+    rulesetJson(p, BranchRules, ["api", `repos/${repo}/rules/branches/${branch}`])
       .filter((rule) => rule.type === "pull_request")
       .map((rule) => rule.ruleset_id),
   );
-  return [...ids].map((id) => ghJson(p, Ruleset, ["api", `repos/${repo}/rulesets/${id}`]));
+  return [...ids].map((id) => rulesetJson(p, Ruleset, ["api", `repos/${repo}/rulesets/${id}`]));
 }
 
 /**
@@ -418,14 +454,21 @@ function judgeProtectMain(p: { say: Say }, repo: string, branch: string, ruleset
  * Step 2, before restrict-updates: some active ruleset on the default branch has a pull_request
  * rule, reads current_user_can_bypass never for this login and, where GitHub returns it, has an
  * empty bypass list. Reads only: a bypassable one is fixed in the browser, a missing one there
- * or by a rerun under an admin login.
+ * or by a rerun under an admin login. GitHub's plan-limit answer is a to-do (false), not a throw.
  */
 export function checkProtectMain(p: { io: SetupIo; say: Say }, repo: string, branch: string): boolean {
+  return readProtectMain(p, repo, branch) ?? false;
+}
+
+/** checkProtectMain's judgement, or undefined after the plan-limit to-do. */
+function readProtectMain(p: { io: SetupIo; say: Say }, repo: string, branch: string): boolean | undefined {
+  const rulesets = unlessPlanLimited(p, repo, () => pullRequestRulesets(p, repo, branch));
+  if (rulesets === undefined) return undefined;
   return judgeProtectMain(
     p,
     repo,
     branch,
-    pullRequestRulesets(p, repo, branch),
+    rulesets,
     `no active ruleset on ${branch} has a pull_request rule (Require a pull request before merging): create it in the browser (${RULESETS_FIX}) and rerun, or run gh auth login with an admin login and rerun dispatch/setup-agents.sh credentials, which creates it and then opens the token form for a new fine-grained token`,
   );
 }
@@ -433,10 +476,11 @@ export function checkProtectMain(p: { io: SetupIo; say: Say }, repo: string, bra
 /**
  * Step 2 under an admin login: create protect-main when no active ruleset puts a pull_request
  * rule on the default branch, then check it again. An existing ruleset is only judged, never
- * changed.
+ * changed. GitHub's plan-limit answer is a to-do (false).
  */
 function ensureProtectMain(p: Pass, repo: string, branch: string): boolean {
-  const existing = pullRequestRulesets(p, repo, branch);
+  const existing = unlessPlanLimited(p, repo, () => pullRequestRulesets(p, repo, branch));
+  if (existing === undefined) return false;
   if (existing.length > 0) return judgeProtectMain(p, repo, branch, existing);
   const shape =
     "deletion, non_fast_forward and a pull_request rule with no required approvals on the default branch, active, with no bypass actors and no required status checks";
@@ -458,11 +502,13 @@ function ensureProtectMain(p: Pass, repo: string, branch: string): boolean {
   }
   p.say("done", `${repo}: created the ${PROTECT_MAIN} ruleset (${shape})`);
   p.say("note", checksNote);
+  const created = unlessPlanLimited(p, repo, () => pullRequestRulesets(p, repo, branch));
+  if (created === undefined) return false;
   return judgeProtectMain(
     p,
     repo,
     branch,
-    pullRequestRulesets(p, repo, branch),
+    created,
     `GitHub does not yet show the created ruleset's pull_request rule on ${branch}: check it in the browser (${RULESETS_FIX}), then rerun`,
   );
 }
@@ -486,7 +532,8 @@ function labelsStep(p: Pass, repo: string): boolean {
 /**
  * Step 2: per served repo, protect-main, the ruleset and auto-merge, which change only under an
  * admin login, then the labels under any login. A repo's failure skips the rest of its ruleset
- * work and the loop goes on; the step fails at its end.
+ * work and the loop goes on; the step fails at its end. A repo served without rulesets skips
+ * protect-main and restrict-updates with a note; auto-merge and the labels still run.
  */
 function rulesetStep(p: Pass, active: Account | undefined): boolean {
   if (active === undefined) {
@@ -496,7 +543,7 @@ function rulesetStep(p: Pass, active: Account | undefined): boolean {
   const { fineGrained } = active;
   p.say("note", `gh login: ${active.login}, with a ${fineGrained ? "fine-grained" : "classic"} token`);
   let ok = true;
-  for (const { repo } of p.repos) {
+  for (const { repo, rulesets } of p.repos) {
     const args = ["api", `repos/${repo}`];
     const read = p.io.run("gh", args);
     if (fineGrained && read.status !== 0 && /HTTP 404/.test(read.stderr)) {
@@ -515,18 +562,33 @@ function rulesetStep(p: Pass, active: Account | undefined): boolean {
         `${repo}: this login has no admin rights here${fineGrained ? " (a fine-grained token never does)" : ""}, so no ruleset or setting is changed and only the readable checks run`,
       );
     }
-    if (admin) {
+    if (!rulesets) skipRulesetsNote(p, repo);
+    if (admin && !rulesets) {
+      ok = ensureAutoMergeOff(p, repo, info.allow_auto_merge) && ok;
+    } else if (admin) {
       // With the admin role exempt from restrict-updates, protect-main must hold before
       // restrict-updates is created or reset. Under --dry-run a would-create counts as holding,
       // so the would lines follow; a protect-main to-do skips them, as in a live run.
       const protectedMain = ensureProtectMain(p, repo, info.default_branch);
       ok = protectedMain && ok;
       if (protectedMain) {
-        ok = ensureRuleset(p, repo, readRuleset(p, repo)) && ensureAutoMergeOff(p, repo, info.allow_auto_merge) && ok;
+        const existing = unlessPlanLimited(p, repo, () => ({ found: readRuleset(p, repo) }));
+        ok =
+          existing !== undefined &&
+          ensureRuleset(p, repo, existing.found) &&
+          ensureAutoMergeOff(p, repo, info.allow_auto_merge) &&
+          ok;
       }
     } else {
-      ok = checkProtectMain(p, repo, info.default_branch) && ok;
-      ok = checkRuleset(p, repo, readRuleset(p, repo), "", false) && ok;
+      if (rulesets) {
+        const held = readProtectMain(p, repo, info.default_branch);
+        ok = held === true && ok;
+        // A plan-limited protect-main read has given the to-do, which restrict-updates would repeat.
+        if (held !== undefined) {
+          const existing = unlessPlanLimited(p, repo, () => ({ found: readRuleset(p, repo) }));
+          ok = existing !== undefined && checkRuleset(p, repo, existing.found, "", false) && ok;
+        }
+      }
       if (info.allow_auto_merge === undefined) {
         p.say("note", `${repo}: auto-merge unchecked: GitHub does not return allow_auto_merge to this login; check Settings > General in the browser`);
       } else if (info.allow_auto_merge) {
@@ -544,10 +606,14 @@ function rulesetStep(p: Pass, active: Account | undefined): boolean {
 /** Step 2 when GitHub refuses the stored login's token: nothing can be read or changed as it. */
 function skipRulesetStep(p: Pass, active: Account): void {
   p.say("note", `gh login: ${active.login}, whose token GitHub refuses`);
-  for (const { repo } of p.repos) {
+  const why = `because GitHub refuses the stored login's token${active.error ? ` (${active.error})` : ""}`;
+  const autoMerge = "auto-merge is unchecked: check Settings > General in the browser";
+  for (const { repo, rulesets } of p.repos) {
     p.say(
       "note",
-      `${repo}: the ${PROTECT_MAIN} check, the ${RULESET} and auto-merge step and the labels (${LABELS_SCRIPT}) are skipped because GitHub refuses the stored login's token${active.error ? ` (${active.error})` : ""}; ${RULESET} is read back after the swap and a rerun checks ${PROTECT_MAIN} and creates the labels; auto-merge is unchecked: check Settings > General in the browser`,
+      rulesets
+        ? `${repo}: the ${PROTECT_MAIN} check, the ${RULESET} and auto-merge step and the labels (${LABELS_SCRIPT}) are skipped ${why}; ${RULESET} is read back after the swap and a rerun checks ${PROTECT_MAIN} and creates the labels; ${autoMerge}`
+        : `${repo}: the auto-merge step and the labels (${LABELS_SCRIPT}) are skipped ${why}; a rerun creates the labels; ${autoMerge}`,
     );
   }
 }
@@ -557,7 +623,15 @@ function skipRulesetStep(p: Pass, active: Account): void {
  * where docs/agent-credentials.md explains it.
  */
 export function noRulesetsRisk(repo: string): string {
-  throw new Error("not implemented");
+  return `${repo} is served without rulesets ("rulesets": false in the dispatch config): the agent container's write deploy key can push to main directly, and a workflow that asks for contents: write in its own permissions key can merge; only the deny rules and the skills stop either. See docs/agent-credentials.md, The limit`;
+}
+
+/** Step 2 for a repo served without rulesets: what is skipped, as a note. */
+function skipRulesetsNote(p: Pass, repo: string): void {
+  p.say(
+    "note",
+    `${repo}: served without rulesets ("rulesets": false), so the ${PROTECT_MAIN} and ${RULESET} reads and writes are skipped; auto-merge and the labels still run`,
+  );
 }
 
 /** The token form, pre-filled with everything GitHub's URL parameters allow. */
@@ -759,6 +833,7 @@ export function dispatchPaused(io: SetupIo, clone: string): boolean {
 /**
  * Step 6: one stored login, whatever its token kind, and each served repo's ruleset
  * read back. A repo the new token cannot see (HTTP 404) is a to-do and the next repo is still read.
+ * A repo served without rulesets is only checked for access (`gh api repos/<repo>`).
  */
 function afterSwapChecks(p: Pass): boolean {
   if (p.dryRun) {
@@ -781,8 +856,8 @@ function afterSwapChecks(p: Pass): boolean {
     );
     ok = false;
   }
-  for (const { repo } of p.repos) {
-    const args = ["api", `repos/${repo}/rulesets`];
+  for (const { repo, rulesets } of p.repos) {
+    const args = rulesets ? ["api", `repos/${repo}/rulesets`] : ["api", `repos/${repo}`];
     const read = p.io.run("gh", args);
     if (read.status !== 0 && /HTTP 404/.test(read.stderr)) {
       p.say(
@@ -792,9 +867,25 @@ function afterSwapChecks(p: Pass): boolean {
       ok = false;
       continue;
     }
+    if (!rulesets) {
+      parseRead(z.object({}), args, read);
+      p.say("pass", `after-swap: ${repo}: the token can see this repo`);
+      p.say("note", `after-swap: ${repo}: served without rulesets ("rulesets": false), so the ${RULESET} read-back is skipped`);
+      continue;
+    }
+    if (planLimited(read)) {
+      p.say("todo", planLimitTodo(repo, "after-swap: "));
+      ok = false;
+      continue;
+    }
     const found = parseRead(RulesetList, args, read).find((r) => r.name === RULESET);
-    const ruleset = found && ghJson(p, Ruleset, ["api", `repos/${repo}/rulesets/${found.id}`]);
-    ok = checkRuleset(p, repo, ruleset, "after-swap: ", true) && ok;
+    const ruleset = unlessPlanLimited(
+      p,
+      repo,
+      () => ({ found: found && rulesetJson(p, Ruleset, ["api", `repos/${repo}/rulesets/${found.id}`]) }),
+      "after-swap: ",
+    );
+    ok = ruleset !== undefined && checkRuleset(p, repo, ruleset.found, "after-swap: ", true) && ok;
   }
   return ok;
 }

@@ -149,7 +149,7 @@ What the setup script checks. The maintainer reads its report; nothing here is r
 After the swap, the script checks the login and each served repo's `restrict-updates`. It does not test the token's permissions ([What the script trusts](#what-the-script-trusts)).
 
 1. `gh auth status` shows one github.com login.
-2. On each served repo, `restrict-updates` reads back with a rule of type `update`, `enforcement` `active`, and `current_user_can_bypass` `exempt`. GitHub returns the bypass list only to callers who can edit the ruleset ("the bypass_actors property is only returned if the user making the API request has write access to the ruleset", GitHub Docs, *REST API endpoints for rules*). When `bypass_actors` is returned, it must be the Repository admin role alone, in `exempt` mode; when it is missing, the script says to read the ruleset's Bypass list in the browser: the Repository admin role alone, in exempt mode (the label the browser gives that mode is unconfirmed). A repo the new token cannot see (HTTP 404) is a to-do: select it under the token's Repository access, then rerun.
+2. On each served repo, `restrict-updates` reads back with a rule of type `update`, `enforcement` `active`, and `current_user_can_bypass` `exempt`. GitHub returns the bypass list only to callers who can edit the ruleset ("the bypass_actors property is only returned if the user making the API request has write access to the ruleset", GitHub Docs, *REST API endpoints for rules*). When `bypass_actors` is returned, it must be the Repository admin role alone, in `exempt` mode; when it is missing, the script says to read the ruleset's Bypass list in the browser: the Repository admin role alone, in exempt mode (the label the browser gives that mode is unconfirmed). A repo the new token cannot see (HTTP 404) is a to-do: select it under the token's Repository access, then rerun. A repo served without rulesets gets only that access check (`gh api repos/<repo>`), with a note that the read-back is skipped ([The limit](#the-limit)).
 
 The maintainer's first run should confirm what the script assumes but no run has shown yet:
 
@@ -160,6 +160,15 @@ The maintainer's first run should confirm what the script assumes but no run has
 ## The limit
 
 GitHub's plans page lists protected branches under GitHub Pro's "Advanced tools and insights in private repositories", and GitHub Free covers private repos "with a limited feature set" (GitHub Docs, *GitHub's plans*). So private repos on GitHub Free don't enforce `protect-main`. There, a write deploy key's direct push to `main` goes through, and so would a workflow-token merge, with only the deny rules ([Requirements](setup.md#requirements)) and the skills in the way.
+
+GitHub answers every ruleset call on such a repo with "Upgrade to GitHub Pro or make this repository public to enable this feature." (HTTP 403). The setup script turns that into a to-do for the repo: upgrade, make the repo public, or serve it without rulesets. The last is an opt-in per repo, `"rulesets": false` on its dispatch-config entry, which `dispatch/setup-agents.sh --add-repo owner/name --no-rulesets` writes on a new entry ([Onboarding a repo](../dispatch/README.md#onboarding-a-repo)). With it:
+
+- `credentials` skips `protect-main` and `restrict-updates`, each read and write, with a note; auto-merge and the labels still run.
+- The after-swap checks skip the `restrict-updates` read-back; the token's access to the repo is checked with `gh api repos/<repo>` instead.
+- `container` skips the `protect-main` gate before the deploy key; the key, its reach and the clone go on.
+- Each run prints a note per such repo: the container's write deploy key can push to `main` directly, and a workflow that asks for `contents: write` in its own `permissions` key can merge. Only the deny rules and the skills stop either.
+
+No Actions setting is applied in its place. The repository's workflow permissions setting is only a default: GitHub's own words: "You can set the default permissions granted to the `GITHUB_TOKEN`" and "Anyone with write access to a repository can modify the permissions granted to the `GITHUB_TOKEN`" (GitHub Docs, *Managing GitHub Actions settings for a repository*). A workflow an agent pushes can ask for `contents: write` itself, so a read-only default would close no route, and with no ruleset nothing requires a review, so the "Allow GitHub Actions to create and approve pull requests" switch closes none either.
 
 ## The Actions token
 
