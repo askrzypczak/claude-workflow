@@ -51,7 +51,7 @@ Beyond HTTPS:
 
 Left out:
 
-- `mcp-proxy.anthropic.com`: claude.ai connectors, which a `setup-token` login cannot fetch anyway ([The Claude token](agent-credentials.md#the-claude-token)).
+- `mcp-proxy.anthropic.com`: claude.ai connectors. It resolves to the same address as `api.anthropic.com` and `claude.ai` today, so the firewall lets it through anyway (#238). What keeps connectors out is the `setup-token` login, which cannot fetch them ([Claude Docs](#claude-docs)).
 - `storage.googleapis.com`: plugin install counts and metadata shown in `/plugin`.
 - The Datadog intake hosts: optional operational telemetry.
 - `bridge.claudeusercontent.com`: Claude in Chrome's bridge, which container sessions cannot use ([Claude in Chrome](#claude-in-chrome)).
@@ -75,6 +75,16 @@ The container limits what a session can reach, not what it does with what it can
 - **A session can read its own credentials.** The Claude token is in its environment, the `gh` token in `~/.config/gh/hosts.yml`, and every served repo's deploy key in `~/.ssh`, and all three can leave by the routes above. With a deploy key, a session can push, force-push or delete any branch other than the default branch, and any tag, in every served repo, not only its own: `protect-main` covers only the default branch, and the project's deny rules ([Requirements](setup.md#requirements)) are the backstop.
 - **A session can change what the poller and later sessions use.** Everything in the home volume belongs to `node`: the poller's state (`~/.local/state/claude-workflow`), its copy of the dispatch config (rewritten before every poll), the poller's clone of this repo (`/home/node/claude-workflow`; install's `deps` step refuses a clone with local changes to tracked files), and also Claude Code's settings, the installed plugin and the other repos' clones. #164 judged that editing the poller's clone gains a session nothing beyond the container's own credentials.
 - **Merging** is stopped by GitHub, not by the container: no token a session holds has Contents write ([Agent credentials](agent-credentials.md#why)).
+
+## Claude Docs
+
+A container session cannot read a Claude Doc, a claude.ai artifact that is a document. A ticket that links one is planned without it unless the human gives the text, so `work-ticket` asks for it before it drafts a plan.
+
+- Seen in container sessions (#238): the `claude-artifacts` tools are there, though `claude mcp list` prints "No MCP servers configured.", but their `read_artifact` refuses a Claude Doc and points to "the Claude Docs connector's tools" instead. A `ToolSearch` finds no such tool.
+- Why, believed but not verified for Claude Docs: the container signs in with a `claude setup-token` token, which "can't establish Remote Control sessions or fetch claude.ai connectors" ([The Claude token](agent-credentials.md#the-claude-token)). Whether the Claude Docs connector is a claude.ai connector, and which login scope gets it, needs a full claude.ai login to check.
+- Not the firewall: `mcp-proxy.anthropic.com`, which serves claude.ai connectors, resolves to the same address as `api.anthropic.com` and `claude.ai`, so it is reachable ([The allowlist](#the-allowlist)).
+- Kept on purpose: the login that fetches connectors, `claude auth login`, has full scope (`user:mcp_servers` among it), and every session could read and steal it. Spike #164 (answer 5) chose the smaller secret, and #238 kept that choice.
+- Other linked documents: WebFetch runs in the container, so the firewall refuses it for every host not on the allowlist.
 
 ## Android builds
 
