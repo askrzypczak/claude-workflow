@@ -1,6 +1,6 @@
 # Agent container
 
-An image for unattended agent sessions: Claude Code, git, gh and Playwright's Chromium, behind a default-deny egress firewall that the container applies to itself at startup. If the firewall cannot be applied, the container exits instead of starting.
+An image for unattended agent sessions: Claude Code, git, gh, Playwright's Chromium, a JDK and the Android SDK, behind a default-deny egress firewall that the container applies to itself at startup. If the firewall cannot be applied, the container exits instead of starting.
 
 ## Build
 
@@ -10,7 +10,7 @@ From the repository root:
 docker build -t claude-workflow-agent dispatch/container
 ```
 
-Claude Code is not pinned: it follows npm's `stable` tag, with the exact version passed as `--build-arg CLAUDE_CODE_VERSION` by the poll and the setup `container` phase. Playwright stays pinned by `PLAYWRIGHT_VERSION`, with its default in the `Dockerfile`. The image does not update itself; the poll rebuilds it when npm's `stable` release is newer ([Updates](../../docs/containers.md#updates)).
+Claude Code is not pinned: it follows npm's `stable` tag, with the exact version passed as `--build-arg CLAUDE_CODE_VERSION` by the poll and the setup `container` phase. Playwright stays pinned by `PLAYWRIGHT_VERSION`, with its default in the `Dockerfile`. The image does not update itself; the poll rebuilds it when npm's `stable` release is newer ([Updates](../../docs/containers.md#updates)). The Android command-line tools are pinned by `CMDLINE_TOOLS_VERSION` and checked against `CMDLINE_TOOLS_SHA1`, with their defaults in the `Dockerfile`; the SDK it installs is described in [Android builds](../../docs/containers.md#android-builds).
 
 ## Run
 
