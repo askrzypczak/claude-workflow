@@ -87,7 +87,7 @@ The container limits what a session can reach, not what it does with what it can
 ## Runtime: Colima
 
 - Why Colima: MIT licence, `brew install colima docker`, no sudo, and it starts from a launchd job in the poller's domain (`gui/<uid>`). Spike #164 started the VM and ran a container from such a job, with the poller plist's `HOME` and `PATH`, in 18 seconds. Docker Desktop was read about, not installed. Neither was tried while logged out; the poller needs a login either way.
-- The command, `colima start --cpu 4 --memory 4 --disk 40 --mount none`, gives the VM 4 CPUs, 4 GiB of memory and a 40 GiB disk, on an 8 GB Mac. The image is about 4.8 GB with the JDK and Android SDK. In #164 the container's sampled peak was 1.29 GiB while the served app's checks ran; several opus sessions at full load are untested, and are the main practical risk.
+- The command, `colima start --cpu 4 --memory 4 --disk 40 --mount none`, gives the VM 4 CPUs, 4 GiB of memory and a 40 GiB disk, on an 8 GB Mac. The image is about 5.2 GB with the JDK and Android SDK. In #164 the container's sampled peak was 1.29 GiB while the served app's checks ran; several opus sessions at full load are untested, and are the main practical risk.
 - The image, on `node:24-trixie`, takes Claude Code from npm's `stable` tag (the poll and the `container` phase pass the exact version, [Updates](#updates)), pins Playwright (`PLAYWRIGHT_VERSION`, 1.64.1) by build argument and sets `DISABLE_AUTOUPDATER=1`, so Claude Code never updates itself there: an update is a rebuild. It also installs JDK 25 and the Android SDK ([Android builds](#android-builds)).
 
 ## Restart behaviour
