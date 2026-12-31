@@ -31,8 +31,16 @@ The firewall, `dispatch/container/init-firewall.sh`, drops everything by default
 | `platform.claude.com` | "OAuth token exchange, refresh, and revocation also go to this host for claude.ai accounts". |
 | `downloads.claude.ai` | "Plugin executable downloads; native installer, native auto-updater, and update version checks". |
 | `raw.githubusercontent.com` | "Changelog feed for `/release-notes`". |
+| `services.gradle.org` | The Gradle wrapper's distribution. It answers a distribution download with a redirect to GitHub's release assets. |
+| `repo.gradle.org` | Gradle's own repository, which a clean build connects to once; what for was not traced. |
+| `repo.maven.apache.org` | Maven Central, which `mavenCentral()` resolves libraries from (Kotlin's standard library, JUnit). |
+| `repo1.maven.org` | Maven Central's mirror host, where `repo.maven.apache.org` redirects some downloads. |
+| `dl.google.com` | Google's Maven repository (`google()`, which serves the Android Gradle Plugin and its aapt2) and the Android SDK downloads. |
+| `release-assets.githubusercontent.com` | GitHub's release assets, where `services.gradle.org` redirects the wrapper's Gradle distribution. It shares addresses with `raw.githubusercontent.com`. |
 
 The quoted reasons are Claude Code's own, from *Enterprise network configuration*, "Network access requirements", which asks for these hosts to be allowed "especially in containerized or restricted network environments". GitHub's ranges come from `/meta`.
+
+The six Gradle, Maven and Google hosts were found by running a clean `./gradlew assembleDebug lint test` of a new Android project in the container, behind the firewall, and listing the TLS server names it connected to (#235). `maven.google.com` and `plugins.gradle.org` were not connected to, so they are not listed; a project that applies a plugin from the Gradle plugin portal needs `plugins.gradle.org` added. `repo1.maven.org` and `repo.gradle.org` share Cloudflare addresses with `repo.maven.apache.org` and `services.gradle.org` today, so the build would pass without them, and they are listed by name so that a change of addresses does not break it.
 
 Beyond HTTPS:
 
@@ -63,16 +71,24 @@ A firewall, not a proxy: #164 weighed a domain-based egress proxy. It would avoi
 
 The container limits what a session can reach, not what it does with what it can reach.
 
-- **Allowed hosts are ways out.** A session can put data in a GitHub issue, a comment or a pushed branch, or send it to `api.anthropic.com`. An address on the allowlist also opens every other site served from it: npm sits on shared Cloudflare addresses (`104.16.x.x`), and whether other sites there are reachable is untested. DNS through the resolver might carry data too (untested). Claude Code's docs say of dev containers: "When executed with `--dangerously-skip-permissions`, dev containers do not prevent a malicious project from exfiltrating anything accessible inside the container" (*Development containers*). Sessions here run in auto mode instead, whose classifier may block such an action; the firewall does not.
+- **Allowed hosts are ways out.** A session can put data in a GitHub issue, a comment or a pushed branch, or send it to `api.anthropic.com`. An address on the allowlist also opens every other site served from it: npm sits on shared Cloudflare addresses (`104.16.x.x`), and whether other sites there are reachable is untested. DNS through the resolver might carry data too (untested). Claude Code's docs say of dev containers: "When executed with `--dangerously-skip-permissions`, dev containers do not prevent a malicious project from exfiltrating anything accessible inside the container" (*Development containers*). Sessions here run in auto mode instead, whose classifier may block such an action; the firewall does not. Each host added for Android builds (`services.gradle.org`, `repo.gradle.org`, `repo.maven.apache.org`, `repo1.maven.org`, `dl.google.com`, `release-assets.githubusercontent.com`) is another route out. Maven Central serves whatever anyone publishes to it, so a project's build can pull in code from there; `dl.google.com` and the Gradle hosts add routes of the same kind (untested).
 - **A session can read its own credentials.** The Claude token is in its environment, the `gh` token in `~/.config/gh/hosts.yml`, and every served repo's deploy key in `~/.ssh`, and all three can leave by the routes above. With a deploy key, a session can push, force-push or delete any branch other than the default branch, and any tag, in every served repo, not only its own: `protect-main` covers only the default branch, and the project's deny rules ([Requirements](setup.md#requirements)) are the backstop.
 - **A session can change what the poller and later sessions use.** Everything in the home volume belongs to `node`: the poller's state (`~/.local/state/claude-workflow`), its copy of the dispatch config (rewritten before every poll), the poller's clone of this repo (`/home/node/claude-workflow`; install's `deps` step refuses a clone with local changes to tracked files), and also Claude Code's settings, the installed plugin and the other repos' clones. #164 judged that editing the poller's clone gains a session nothing beyond the container's own credentials.
 - **Merging** is stopped by GitHub, not by the container: no token a session holds has Contents write ([Agent credentials](agent-credentials.md#why)).
 
+## Android builds
+
+- The image carries JDK 17 (Debian's `openjdk-17-jdk-headless`) and the Android SDK in `/opt/android-sdk` (`ANDROID_HOME`), owned by `node`: command-line tools, platform 36, build tools 36.0.0. Its licences are accepted at image build. Because `node` owns it, the Android Gradle Plugin can download another platform or build tools a project asks for, through `dl.google.com`; such an addition lives in the container's own filesystem and goes when the container is replaced.
+- Android Gradle Plugin **9.5.0 or later** only. Google publishes an arm64 aapt2 (the resource compiler every Android build runs) from 9.5.0; the Colima VM is arm64, and 9.4 and earlier return 404 for it, so their builds fail at that download. The image has no emulation for x86-64 binaries.
+- Gradle's caches (about 0.8 GB after the first build of a small project) go to `~/.gradle` on the home volume, not into the image. The first build downloads them. Give the volume room: the VM disk is 40 GiB.
+- Measured in #235 on the Colima VM, 4 GiB: `./gradlew assembleDebug lint test` of a new project took about 70 s from empty caches behind the firewall. Peak memory with several sessions at full load is untested.
+- The SDK command-line tools are pinned to release 14742923 (`CMDLINE_TOOLS_VERSION`, checked by `CMDLINE_TOOLS_SHA1`), the newest whose `sdkmanager` is Java. From release 17093898 on, `sdkmanager` starts an x86-64 `android` CLI, which this arm64 image cannot run; moving the pin past it needs that solved first (#235).
+
 ## Runtime: Colima
 
 - Why Colima: MIT licence, `brew install colima docker`, no sudo, and it starts from a launchd job in the poller's domain (`gui/<uid>`). Spike #164 started the VM and ran a container from such a job, with the poller plist's `HOME` and `PATH`, in 18 seconds. Docker Desktop was read about, not installed. Neither was tried while logged out; the poller needs a login either way.
-- The command, `colima start --cpu 4 --memory 4 --disk 40 --mount none`, gives the VM 4 CPUs, 4 GiB of memory and a 40 GiB disk, on an 8 GB Mac. The image is about 4 GB. In #164 the container's sampled peak was 1.29 GiB while the served app's checks ran; several opus sessions at full load are untested, and are the main practical risk.
-- The image, on `node:24-bookworm`, takes Claude Code from npm's `stable` tag (the poll and the `container` phase pass the exact version, [Updates](#updates)), pins Playwright (`PLAYWRIGHT_VERSION`, 1.64.1) by build argument and sets `DISABLE_AUTOUPDATER=1`, so Claude Code never updates itself there: an update is a rebuild.
+- The command, `colima start --cpu 4 --memory 4 --disk 40 --mount none`, gives the VM 4 CPUs, 4 GiB of memory and a 40 GiB disk, on an 8 GB Mac. The image is about 4.8 GB with the JDK and Android SDK. In #164 the container's sampled peak was 1.29 GiB while the served app's checks ran; several opus sessions at full load are untested, and are the main practical risk.
+- The image, on `node:24-bookworm`, takes Claude Code from npm's `stable` tag (the poll and the `container` phase pass the exact version, [Updates](#updates)), pins Playwright (`PLAYWRIGHT_VERSION`, 1.64.1) by build argument and sets `DISABLE_AUTOUPDATER=1`, so Claude Code never updates itself there: an update is a rebuild. It also installs a JDK and the Android SDK ([Android builds](#android-builds)).
 
 ## Restart behaviour
 

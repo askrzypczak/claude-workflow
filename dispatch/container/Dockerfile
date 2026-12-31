@@ -1,5 +1,5 @@
-# Image for unattended agent sessions: Claude Code, git, gh and Playwright's Chromium, behind a
-# default-deny egress firewall that the container applies to itself at startup. See README.md.
+# Image for unattended agent sessions: Claude Code, git, gh, Playwright's Chromium, a JDK and the Android SDK,
+# behind a default-deny egress firewall that the container applies to itself at startup. See README.md.
 FROM node:24-bookworm
 
 ENV DISABLE_AUTOUPDATER=1 \
@@ -25,6 +25,34 @@ ARG PLAYWRIGHT_VERSION=1.64.1
 RUN set -eux; \
     npx -y "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium; \
     rm -rf /var/lib/apt/lists/* /root/.npm
+
+# Android builds: a JDK, the SDK command-line tools and the platform and build tools that Android Gradle
+# Plugin 9.5 asks for by default. AGP 9.5.0 is the first release with an official linux_arm64 aapt2 on
+# Google's Maven, so this arm64 image needs no emulation. The SDK lives outside /home/node, which the home
+# volume shadows, and node owns it so that AGP can fetch another platform a project asks for. The layer sits
+# before Claude Code's, so a Claude Code update does not rebuild it.
+# Command-line tools 14742923 are the newest with a Java sdkmanager: later ones start an x86-64 `android` CLI,
+# which this arm64 image cannot run. Installing a package with `yes` accepts the licences.
+ARG CMDLINE_TOOLS_VERSION=14742923
+ARG CMDLINE_TOOLS_SHA1=48833c34b761c10cb20bcd16582129395d121b27
+ENV ANDROID_HOME=/opt/android-sdk
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends openjdk-17-jdk-headless unzip; \
+    rm -rf /var/lib/apt/lists/*; \
+    curl -fsSL -o /tmp/cmdline-tools.zip \
+      "https://dl.google.com/android/repository/commandlinetools-linux-${CMDLINE_TOOLS_VERSION}_latest.zip"; \
+    echo "${CMDLINE_TOOLS_SHA1}  /tmp/cmdline-tools.zip" | sha1sum -c -; \
+    install -d "${ANDROID_HOME}/cmdline-tools"; \
+    unzip -q /tmp/cmdline-tools.zip -d "${ANDROID_HOME}/cmdline-tools"; \
+    mv "${ANDROID_HOME}/cmdline-tools/cmdline-tools" "${ANDROID_HOME}/cmdline-tools/latest"; \
+    rm /tmp/cmdline-tools.zip; \
+    yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0"; \
+    chown -R node:node "${ANDROID_HOME}"; \
+    java -version; \
+    test -f "${ANDROID_HOME}/licenses/android-sdk-license"; \
+    test -d "${ANDROID_HOME}/platforms/android-36"; \
+    test -d "${ANDROID_HOME}/build-tools/36.0.0"
 
 # Claude Code follows npm's `stable` tag: the poll (dispatch/launchd/job.ts) and the setup's `container`
 # phase pass the exact version with --build-arg, so a new release rebuilds from this layer on. A build

@@ -25,6 +25,12 @@ https_hosts=(
   platform.claude.com
   downloads.claude.ai
   raw.githubusercontent.com
+  services.gradle.org
+  repo.gradle.org
+  repo.maven.apache.org
+  repo1.maven.org
+  dl.google.com
+  release-assets.githubusercontent.com
 )
 github_api=api.github.com
 git_set=fw-github-git # tcp 22 and 443
